@@ -12,9 +12,19 @@ A static, browser-only PF utility for GitHub Pages. No server, build step, API k
 - **Audit log:** who did what, to which company, and when, for every sign-in, upload, edit, filing change, download, setting change and administration action.
 - All existing features (Regular / Arrears / Supplement wages, superannuation rules, reports, 50,000 employees per company) are unchanged.
 
+## EPFO Error Analysis (ECR Generator page)
+Upload the error report (.txt) that EPFO gives after a failed ECR upload and get an Excel report of every error against every ECR row.
+1. **ECR Generator > EPFO Error Analysis.** Choose the wage month, wage type and (optionally) one SBU.
+2. **Upload EPFO Error TXT File**, then **Process Error File**. The page shows rows with errors, total errors (every error on every row) and distinct descriptions, then a table.
+3. **Download Excel Report**: one line per ECR row in ascending order, `Error 1, Error 2, ...` columns added as needed, blank cells where a row has fewer errors, filters, frozen header, wide wrapped columns.
+- Format read: a description followed by row numbers in `{2,5}` (or `[2,5]`) brackets. A leading `Error:` label and the colon before the bracket are dropped; the description itself is never reworded. Line breaks, extra spaces and tabs inside a description are collapsed to single spaces. The same description in several places is merged, and a row never shows the same error twice.
+- **Row number = position in the ECR file** of the selected month and type (row 1 = first line; change "First ECR line is row number" if EPFO counts differently). This is used to show employee code, UAN, name and SBU, and to apply the SBU filter (rows of other SBUs are left out). Tick off "Add employee code..." for the plain Row + Errors layout. Rows beyond the ECR are kept, with blank member columns and a warning.
+- Problems are shown, never skipped silently: empty or binary files, wrong extension, no brackets, invalid row numbers (letters, ranges, zero, decimals), empty brackets, unmatched brackets, missing descriptions, trailing text without row numbers.
+- Read-only for company data: it saves nothing, works for Admin 2 and View users, uses only the open company's data, and is recorded in the audit log. No library is used; the .xlsx is written by `epfo-core.js`.
+
 ## Publish on GitHub Pages
 1. Create a repository. **Use a repository (or custom domain) that is used only for this app** - see "Same-address caution" below.
-2. Upload all files in this folder to the root: `index.html`, `styles.css`, `crypto.js`, `platform.js`, `app.js`, `owner.js`, `main.js`, `README.md`.
+2. Upload all files in this folder to the root: `index.html`, `styles.css`, `crypto.js`, `platform.js`, `epfo-core.js`, `app.js`, `epfo.js`, `owner.js`, `main.js`, `README.md`.
 3. Settings > Pages > Deploy from a branch > `main` and `/ (root)` > Save.
 4. Open the site address. Hard-refresh (Ctrl+F5) after any later update.
 
@@ -99,6 +109,6 @@ The arrears ECR has 8 `#~#` separated values: UAN, name, arrear EPF wages, arrea
 Rounded to the nearest rupee per employee. MPF = PF wages x MPF rate (12%). EPS wages = min(PF wages, EPS ceiling) for pension members; EPS = EPS wages x 8.33%. Employer EPF = MPF - EPS. Employee EPF = MPF + VPF. EDLI wages = min(PF wages, EDLI ceiling). Admin and EDLI charges use the configured rates (0.5% each). Confirm rates and ceilings for your establishment before use.
 
 ## Files
-`index.html` page and screens, `styles.css` styles, `crypto.js` encryption helpers, `platform.js` accounts, roles, companies, audit and backups, `app.js` PF calculations and company screens, `owner.js` owner console, `main.js` sign-in flow and start-up.
+`index.html` page and screens, `styles.css` styles, `crypto.js` encryption helpers, `platform.js` accounts, roles, companies, audit and backups, `app.js` PF calculations and company screens, `owner.js` owner console, `main.js` sign-in flow and start-up, `epfo-core.js` EPFO error parser and Excel writer, `epfo.js` EPFO Error Analysis panel.
 
 This tool prepares local files; it does not file with EPFO. Verify all outputs before submission.

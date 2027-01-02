@@ -24,7 +24,7 @@ Upload the error report (.txt) that EPFO gives after a failed ECR upload and get
 
 ## Publish on GitHub Pages
 1. Create a repository. **Use a repository (or custom domain) that is used only for this app** - see "Same-address caution" below.
-2. Upload all files in this folder to the root: `index.html`, `styles.css`, `crypto.js`, `platform.js`, `epfo-core.js`, `app.js`, `epfo.js`, `owner.js`, `main.js`, `README.md`.
+2. Upload all files in this folder to the root: `index.html`, `styles.css`, `crypto.js`, `platform.js`, `epfo-core.js`, `app.js`, `epfo.js`, `ecr-adjust.js`, `owner.js`, `main.js`, `README.md`.
 3. Settings > Pages > Deploy from a branch > `main` and `/ (root)` > Save.
 4. Open the site address. Hard-refresh (Ctrl+F5) after any later update.
 
@@ -108,7 +108,28 @@ The arrears ECR has 8 `#~#` separated values: UAN, name, arrear EPF wages, arrea
 ## Contribution calculations
 Rounded to the nearest rupee per employee. MPF = PF wages x MPF rate (12%). EPS wages = min(PF wages, EPS ceiling) for pension members; EPS = EPS wages x 8.33%. Employer EPF = MPF - EPS. Employee EPF = MPF + VPF. EDLI wages = min(PF wages, EDLI ceiling). Admin and EDLI charges use the configured rates (0.5% each). Confirm rates and ceilings for your establishment before use.
 
+## Penal damages (7Q interest and 14B damages)
+On the ECR Generator page, the "Penal damages" panel takes a whole-rupee amount for **7Q - Interest** and **14B - Penal damages**, saved per wage month and wage type. They do not change the ECR text file. They appear as extra columns in the Return Report (with "Total Payable incl. 7Q and 14B") and in the TRRN-wise challan table. Challan Paid uses the amount you entered for the challan; if none is entered it is contributions and charges + 7Q + 14B.
+
+## Contribution breakdown: hold, remove, remarks
+- **Hold** keeps an employee listed but leaves them out of the ECR text, copy and download, the totals, the EPFO row mapping and all reports. **Unhold** puts them back.
+- **Remove** deletes that employee's wage record for the selected month and type only (the employee master is untouched; upload the wage file again to bring them back).
+- **Remarks** can be typed per employee. They show in the Employee Wise (Consolidated) report, the on-screen table, its CSV and the owner member detail. The automatic "Superannuated" remark is kept alongside.
+- Held employees are listed on the Reports page under "On-hold employees" (CSV: On_Hold_Employees_...).
+- View users and closed financial years cannot change any of this. Every change is written to the audit log.
+
+### Bulk hold / delete file (CSV)
+Use "Download template" in the breakdown panel, edit it and upload it with "Upload Hold/Delete file".
+```csv
+employee_code,status,remarks
+EMP001,Hold,Waiting for documents
+EMP002,Unhold,
+EMP003,Delete,
+EMP004,,Remark only
+```
+Status values: `Hold`, `Unhold`, `Delete` (or `Remove`). A blank status with a remark only updates the remark. Rows with an unknown code, unknown status, duplicate code or nothing to change are rejected with a reason, and the rest are applied; a rejected-rows CSV can be downloaded. Deletes ask for confirmation.
+
 ## Files
-`index.html` page and screens, `styles.css` styles, `crypto.js` encryption helpers, `platform.js` accounts, roles, companies, audit and backups, `app.js` PF calculations and company screens, `owner.js` owner console, `main.js` sign-in flow and start-up, `epfo-core.js` EPFO error parser and Excel writer, `epfo.js` EPFO Error Analysis panel.
+`index.html` page and screens, `styles.css` styles, `crypto.js` encryption helpers, `platform.js` accounts, roles, companies, audit and backups, `app.js` PF calculations and company screens, `owner.js` owner console, `main.js` sign-in flow and start-up, `epfo-core.js` EPFO error parser and Excel writer, `epfo.js` EPFO Error Analysis panel, `ecr-adjust.js` penal damages, hold/remove/remarks and the bulk hold file.
 
 This tool prepares local files; it does not file with EPFO. Verify all outputs before submission.

@@ -110,8 +110,8 @@ async function buildOwnerReport(){
     withData(data,()=>{for(const t of types){
       const items=itemsFor(month,t),f=filingFor(month,t),status=items.length?f.status:"No wage data";
       summary.push([co.name,co.establishmentCode,co.status==="active"?"Active":"Deactivated",month,fyOf(month),t,status,showDate(f.filingDate),showDate(f.paymentDate),f.trrn,f.challanAmount,items.length,items.filter(x=>x.remarks).length,items.reduce((s,x)=>s+totalOf(x.c),0)]);
-      for(const {w,e,c,remarks} of items){const arr=t==="Arrears";
-        detail.push([co.name,co.establishmentCode,month,t,status,f.trrn,e.code,e.name,e.uan,e.sbu,showDate(e.dob),yn(e.pension),yn(e.superannuated),arr?"":r(w.gross),arr?c.epf:c.pf,c.epsW,c.edliW,c.employee,c.eps,c.cpf,c.admin,c.edli,arr?"":w.ncp,arr?"":r(w.refund),remarks])}}})}
+      for(const {w,e,c,allRemarks} of items){const arr=t==="Arrears";
+        detail.push([co.name,co.establishmentCode,month,t,status,f.trrn,e.code,e.name,e.uan,e.sbu,showDate(e.dob),yn(e.pension),yn(e.superannuated),arr?"":r(w.gross),arr?c.epf:c.pf,c.epsW,c.edliW,c.employee,c.eps,c.cpf,c.admin,c.edli,arr?"":w.ncp,arr?"":r(w.refund),allRemarks])}}})}
   return {summary,detail,month,typeSel,companies:companies.length}}
 async function runOwnerReport(kind){busy(true);try{
   const rep=await buildOwnerReport();

@@ -29,3 +29,6 @@ body:not([data-role="owner"]) .owner-only{display:none!important}
 .busy,.busy *{cursor:progress!important}
 .status-active{color:#16875e}.status-inactive{color:#bd403b}
 .btn-row-wrap{display:flex;flex-wrap:wrap;gap:6px}
+/* ECR adjustments: hold, remarks, penal damages */
+tr.held td{background:#fff8f0;color:#8a96a9}.note-input{border:1px solid #dfe5ee;border-radius:6px;padding:5px 7px;font:inherit;font-size:11px;width:170px;background:#fff}.note-input[readonly]{background:transparent;border-color:transparent}
+#penaltyPanel .config-grid .panel{margin-bottom:0}#penaltyPanel .field input{max-width:220px}

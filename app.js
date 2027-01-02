@@ -2,15 +2,15 @@
 const $=id=>document.getElementById(id), LEGACY_KEY="pfEcrAutomation_v1", DB_NAME="pfEcrAutomation", STORE="kv";
 const MAX_EMPLOYEES=50000, PAGE_SIZE=100, PREVIEW_LINES=200, SUPER_AGE=58, TYPES=["Regular","Arrears","Supplement"];
 const defaults={mpfRate:12,epsRate:8.33,adminRate:0.5,edliRate:0.5,epsCeiling:15000,edliCeiling:15000};
-const emptyDB=()=>({employees:[],wages:{},settings:{...defaults},filing:{},rejected:{},masterRejected:[],financialYears:[]});
+const emptyDB=()=>({employees:[],wages:{},settings:{...defaults},filing:{},rejected:{},masterRejected:[],financialYears:[],penalty:{},holds:{}});
 let db=emptyDB(), index=new Map(), selected=new Set(), idb=null;
 const pages={employees:1,wages:1,ecr:1,reports:1};
 
 /* ---------- Storage: one encrypted IndexedDB per company (see platform.js) ---------- */
-function partsOf(d){const p=new Map([["employees",d.employees],["settings",d.settings],["filing",d.filing],["masterRejected",d.masterRejected],["financialYears",d.financialYears]]);Object.entries(d.wages).forEach(([m,o])=>Object.entries(o).forEach(([t,a])=>p.set(`wages|${m}|${t}`,a)));Object.entries(d.rejected).forEach(([k,a])=>p.set(`rejected|${k}`,a));return p}
+function partsOf(d){const p=new Map([["employees",d.employees],["settings",d.settings],["filing",d.filing],["masterRejected",d.masterRejected],["financialYears",d.financialYears],["penalty",d.penalty],["holds",d.holds]]);Object.entries(d.wages).forEach(([m,o])=>Object.entries(o).forEach(([t,a])=>p.set(`wages|${m}|${t}`,a)));Object.entries(d.rejected).forEach(([k,a])=>p.set(`rejected|${k}`,a));return p}
 async function save(...names){try{PF.require("data.write");const p=partsOf(db);await PF.writeParts(idb,PF.session.companyKey,names.map(k=>[k,p.get(k)]).filter(x=>x[1]!==undefined));return true}catch(e){toast(e.code==="forbidden"?e.message:"Could not save. Check free disk space and export a backup.");return false}}
 async function saveAll(){try{PF.require("data.write");await PF.writeParts(idb,PF.session.companyKey,partsOf(db),true);return true}catch(e){toast(e.code==="forbidden"?e.message:"Could not save. Check free disk space.");return false}}
-function normaliseDB(d){const out={...emptyDB(),...d};out.employees=(d.employees||[]).map(e=>({code:String(e.code),name:e.name||"",uan:e.uan||"",sbu:e.sbu||"",dob:e.dob||"",pension:!!e.pension,superannuated:!!e.superannuated}));out.settings={...defaults,...(d.settings||{})};out.wages=d.wages||{};Object.keys(out.wages).forEach(m=>{if(Array.isArray(out.wages[m]))out.wages[m]={Regular:out.wages[m]}});out.filing=d.filing||{};out.rejected=d.rejected||{};out.masterRejected=d.masterRejected||[];out.financialYears=Array.isArray(d.financialYears)?d.financialYears:[];return out}
+function normaliseDB(d){const out={...emptyDB(),...d};out.employees=(d.employees||[]).map(e=>({code:String(e.code),name:e.name||"",uan:e.uan||"",sbu:e.sbu||"",dob:e.dob||"",pension:!!e.pension,superannuated:!!e.superannuated}));out.settings={...defaults,...(d.settings||{})};out.wages=d.wages||{};Object.keys(out.wages).forEach(m=>{if(Array.isArray(out.wages[m]))out.wages[m]={Regular:out.wages[m]}});out.filing=d.filing||{};out.rejected=d.rejected||{};out.masterRejected=d.masterRejected||[];out.financialYears=Array.isArray(d.financialYears)?d.financialYears:[];out.penalty=d.penalty&&typeof d.penalty==="object"?d.penalty:{};out.holds=d.holds&&typeof d.holds==="object"?d.holds:{};return out}
 /* Turns stored parts (name -> value) back into one data object. */
 function dbFromParts(parts){const d={wages:{},rejected:{}};parts.forEach((v,k)=>{if(k.startsWith("wages|")){const [,m,t]=k.split("|");(d.wages[m]=d.wages[m]||{})[t]=v}else if(k.startsWith("rejected|"))d.rejected[k.slice(9)]=v;else d[k]=v});return normaliseDB(d)}
 async function loadCompanyData(){
@@ -89,16 +89,23 @@ function remarkFor(e,month){return isSuper(e,month)?"Superannuated":""}
 function getsPension(e,month){return e.pension&&!isSuper(e,month)}
 function calcRegular(w,e,month){const s=db.settings,pens=getsPension(e,month),pf=r(w.pf),mpf=r(pf*s.mpfRate/100),epsW=pens?Math.min(pf,s.epsCeiling):0,eps=pens?r(epsW*s.epsRate/100):0,cpf=mpf-eps,employee=mpf+r(w.vpf),edliW=Math.min(pf,s.edliCeiling),admin=r(pf*s.adminRate/100),edli=r(edliW*s.edliRate/100);return {pf,mpf,epsW,eps,cpf,employee,edliW,admin,edli}}
 function calcArrear(w,e,month){const s=db.settings,pens=getsPension(e,month),epf=r(w.arrearEpf),epsW=pens?Math.min(r(w.arrearEps),s.epsCeiling):0,edliW=Math.min(r(w.arrearEdli),s.edliCeiling),employee=r(epf*s.mpfRate/100),eps=pens?r(epsW*s.epsRate/100):0,cpf=employee-eps;return {epf,epsW,edliW,employee,eps,cpf,admin:r(epf*s.adminRate/100),edli:r(edliW*s.edliRate/100)}}
-function itemsFor(m,t){const out=[];for(const w of rowsFor(m,t)){const e=empOf(w.code);if(e)out.push({w,e,type:t,c:t==="Arrears"?calcArrear(w,e,m):calcRegular(w,e,m),remarks:remarkFor(e,m)})}return out}
+/* Hold / remark state per wage month and type: db.holds["YYYY-MM|Type"][code] = {hold, note}. Penal damages: db.penalty["YYYY-MM|Type"] = {q7, b14}. */
+function holdOf(m,t,code){const h=db.holds[key(m,t)];return (h&&h[code])||null}
+function isHeld(m,t,code){const x=holdOf(m,t,code);return !!(x&&x.hold)}
+function penaltyFor(m,t){const p=db.penalty[key(m,t)]||{};return {q7:Math.max(0,n(p.q7)),b14:Math.max(0,n(p.b14))}}
+/* Every employee with wages for the month and type, including those on hold. */
+function itemsAll(m,t){const out=[];for(const w of rowsFor(m,t)){const e=empOf(w.code);if(e){const st=holdOf(m,t,w.code),auto=remarkFor(e,m),note=st&&st.note?st.note:"";out.push({w,e,type:t,c:t==="Arrears"?calcArrear(w,e,m):calcRegular(w,e,m),remarks:auto,note,hold:!!(st&&st.hold),allRemarks:[auto,note].filter(Boolean).join("; ")})}}return out}
+/* Employees that are filed: those on hold are left out of the ECR, its totals and every report. */
+function itemsFor(m,t){return itemsAll(m,t).filter(x=>!x.hold)}
 function totalOf(c){return c.employee+c.eps+c.cpf+c.admin+c.edli}
 function lineFor({w,e,c},t){return t==="Arrears"?[e.uan,e.name,c.epf,c.epsW,c.edliW,c.employee,c.cpf,c.eps].join("#~#"):[e.uan,e.name,r(w.gross),c.pf,c.epsW,c.edliW,c.employee,c.eps,c.cpf,r(w.ncp),r(w.refund)].join("#~#")}
 /* Superannuation checks run before an ECR is downloaded or marked Filed. */
-function checksFor(m,t){const res={unmarked:[],early:[],noDob:[],missing:0};for(const w of rowsFor(m,t)){const e=empOf(w.code);if(!e){res.missing++;continue}if(!e.superannuated&&reached58(e.dob,m))res.unmarked.push(e);else if(e.superannuated&&e.dob&&!reached58(e.dob,m))res.early.push(e);if(!e.dob)res.noDob.push(e)}return res}
+function checksFor(m,t){const res={unmarked:[],early:[],noDob:[],missing:0};for(const w of rowsFor(m,t)){const e=empOf(w.code);if(!e){res.missing++;continue}if(isHeld(m,t,w.code))continue;if(!e.superannuated&&reached58(e.dob,m))res.unmarked.push(e);else if(e.superannuated&&e.dob&&!reached58(e.dob,m))res.early.push(e);if(!e.dob)res.noDob.push(e)}return res}
 
 /* ---------- CSV ---------- */
 function parseCSV(txt){const rows=[];let row=[],cell="",q=false;for(let i=0;i<txt.length;i++){const c=txt[i];if(c==='"'){if(q&&txt[i+1]==='"'){cell+='"';i++}else q=!q}else if(c===","&&!q){row.push(cell.trim());cell=""}else if((c==="\n"||c==="\r")&&!q){if(c==="\r"&&txt[i+1]==="\n")i++;row.push(cell.trim());if(row.some(x=>x!==""))rows.push(row);row=[];cell=""}else cell+=c}row.push(cell.trim());if(row.some(x=>x!==""))rows.push(row);if(!rows.length)return [];const h=rows.shift().map(norm);return rows.map(a=>Object.fromEntries(h.map((x,i)=>[x,a[i]??""])))}
 function pick(o,...ks){for(const k of ks){const v=o[norm(k)];if(v!==undefined)return v}return undefined}
-function csvCell(v){return '"'+String(v??"").replace(/"/g,'""')+'"'}
+function csvCell(v){let t=String(v??"");if(typeof v==="string"&&/^[=+@\t\r]|^-(?!\d)/.test(t))t="'"+t;/* stop spreadsheet formula injection */return '"'+t.replace(/"/g,'""')+'"'}
 function toCSV(rows){return "﻿"+rows.map(a=>a.map(csvCell).join(",")).join("\r\n")+"\r\n"}
 function download(name,content,type="text/plain;charset=utf-8"){const blob=new Blob([content],{type}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
 function downloadCSV(name,rows){download(name,toCSV(rows),"text/csv;charset=utf-8")}
@@ -219,16 +226,17 @@ function renderChecks(m,t){const c=checksFor(m,t),box=$("ecrChecks"),out=[];
   box.innerHTML=out.join("");
   if(c.unmarked.length){$("markSuper").onclick=async()=>{if(!canEdit()||!confirm(`Set Superannuation = YES for ${c.unmarked.length} employee(s)?`))return;c.unmarked.forEach(e=>e.superannuated=true);if(await save("employees")){PF.audit("employees.superannuated",`Marked ${c.unmarked.length} employee(s) as Superannuated (${t} ${m})`,{count:c.unmarked.length,detail:{codes:c.unmarked.map(e=>e.code).slice(0,200)}});renderEcr();toast("Marked as Superannuated")}};$("listUnmarked").onclick=()=>downloadCSV(`Superannuation_check_${t}_${m}.csv`,[MASTER_HEAD,...c.unmarked.map(masterRow)])}
   return !c.unmarked.length}
-function renderEcr(){const m=$("ecrMonth").value,t=$("ecrType").value,items=itemsFor(m,t),f=filingFor(m,t),shown=paginate(items,"ecr",renderEcr),arr=t==="Arrears";
+function renderEcr(){const m=$("ecrMonth").value,t=$("ecrType").value,items=itemsFor(m,t),all=itemsAll(m,t),f=filingFor(m,t),shown=paginate(all,"ecr",renderEcr),arr=t==="Arrears",heldN=all.length-items.length;
   renderChecks(m,t);
   $("ecrMonthLabel").textContent=m||"No month";$("filingStatusTag").textContent=f.status;$("ecrEmployees").textContent=items.length.toLocaleString("en-IN");
   $("ecrEmployee").textContent=money(items.reduce((a,x)=>a+x.c.employee,0));$("ecrEmployer").textContent=money(items.reduce((a,x)=>a+x.c.eps+x.c.cpf,0));$("ecrCharges").textContent=money(items.reduce((a,x)=>a+x.c.admin+x.c.edli,0));
-  $("breakdownHint").textContent=arr?"Arrears contribution calculation, rounded per employee.":"Calculated values rounded to nearest whole rupee.";
+  $("breakdownHint").textContent=(arr?"Arrears contribution calculation, rounded per employee.":"Calculated values rounded to nearest whole rupee.")+(heldN?` ${heldN.toLocaleString("en-IN")} employee(s) on hold are excluded from the ECR and the totals.`:"");
   $("previewHint").textContent=(arr?"8-value arrears ECR, #~# delimited.":"Standard 11-field ECR, #~# delimited.")+(items.length>PREVIEW_LINES?` Showing first ${PREVIEW_LINES} of ${items.length.toLocaleString("en-IN")} lines; download for the full file.`:"");
-  $("ecrHead").innerHTML="<tr><th>Code / Name</th>"+(arr?["Arrear EPF wages","Arrear EPS wages","Arrear EDLI wages","Employee share","Employer EPF share","EPS share"]:["PF wages","MPF","VPF","EPS wages","EPS","Employer EPF"]).map(h=>`<th>${h}</th>`).join("")+"<th>Admin</th><th>EDLI</th><th>Remarks</th></tr>";
-  $("ecrRows").innerHTML=shown.map(({w,e,c,remarks})=>{const v=arr?[c.epf,c.epsW,c.edliW,c.employee,c.cpf,c.eps]:[c.pf,c.mpf,w.vpf,c.epsW,c.eps,c.cpf];return `<tr><td><b>${esc(e.code)}</b><br>${esc(e.name)}</td>${[...v,c.admin,c.edli].map(x=>`<td>${money(x)}</td>`).join("")}<td>${remarks?`<span class="badge">${remarks}</span>`:""}</td></tr>`}).join("");
-  $("ecrEmpty").hidden=items.length>0;$("ecrPreview").textContent=items.slice(0,PREVIEW_LINES).map(x=>lineFor(x,t)).join("\n")||"No ECR rows to display.";
-  $("filingStatus").value=f.status;$("filingDate").value=f.filingDate||"";$("paymentDate").value=f.paymentDate||"";$("trrn").value=f.trrn||"";$("challanAmount").value=f.challanAmount??"";$("filingMessage").textContent=f.status==="Filed"?"Filed details saved for this month and type.":"Draft is the default status."}
+  $("ecrHead").innerHTML="<tr><th>Code / Name</th>"+(arr?["Arrear EPF wages","Arrear EPS wages","Arrear EDLI wages","Employee share","Employer EPF share","EPS share"]:["PF wages","MPF","VPF","EPS wages","EPS","Employer EPF"]).map(h=>`<th>${h}</th>`).join("")+"<th>Admin</th><th>EDLI</th><th>Remarks</th><th>Status</th><th class=\"write-only\">Actions</th></tr>";
+  const editable=PF.can("data.write")&&!fyClosed();
+  $("ecrRows").innerHTML=shown.map(x=>{const {w,e,c}=x,v=arr?[c.epf,c.epsW,c.edliW,c.employee,c.cpf,c.eps]:[c.pf,c.mpf,w.vpf,c.epsW,c.eps,c.cpf];return `<tr class="${x.hold?"held":""}"><td><b>${esc(e.code)}</b><br>${esc(e.name)}</td>${[...v,c.admin,c.edli].map(q=>`<td>${money(q)}</td>`).join("")}<td>${x.remarks?`<span class="badge">${x.remarks}</span> `:""}<input class="note-input" data-note="${esc(e.code)}" value="${esc(x.note)}" maxlength="200" placeholder="Add remark" aria-label="Remark for ${esc(e.code)}" ${editable?"":"readonly"}></td><td>${x.hold?'<span class="badge warn">On hold</span>':"Included"}</td><td class="write-only"><button class="btn btn-outline btn-small" data-hold="${esc(e.code)}">${x.hold?"Unhold":"Hold"}</button> <button class="btn btn-outline btn-small" data-remove="${esc(e.code)}">Remove</button></td></tr>`}).join("");
+  $("ecrEmpty").hidden=all.length>0;$("ecrPreview").textContent=items.slice(0,PREVIEW_LINES).map(x=>lineFor(x,t)).join("\n")||"No ECR rows to display.";
+  $("filingStatus").value=f.status;$("filingDate").value=f.filingDate||"";$("paymentDate").value=f.paymentDate||"";$("trrn").value=f.trrn||"";$("challanAmount").value=f.challanAmount??"";$("filingMessage").textContent=f.status==="Filed"?"Filed details saved for this month and type.":"Draft is the default status.";renderAdjust(m,t)}
 $("ecrMonth").onchange=$("ecrType").onchange=()=>{pages.ecr=1;renderEcr()};
 $("filingStatus").onchange=()=>{$("filingMessage").textContent=$("filingStatus").value==="Filed"?"Enter filing date, payment date and TRRN before saving.":"Status will be saved as Draft."};
 $("saveFiling").onclick=async()=>{if(!canEditFY())return;const m=$("ecrMonth").value,t=$("ecrType").value,status=$("filingStatus").value,fd=$("filingDate").value,pd=$("paymentDate").value,trrn=$("trrn").value.trim(),amt=$("challanAmount").value;
@@ -246,25 +254,27 @@ function returnSummary(a){const blank=()=>({codes:new Set(),sup:new Set(),employ
   const t=$("reportType").value,types=t==="All"?TYPES:[t],map=new Map(types.map(x=>[x,blank()])),all=blank();
   for(const x of a)for(const s of [map.get(x.type),all]){s.codes.add(x.e.code);if(x.remarks)s.sup.add(x.e.code);for(const k of ["employee","cpf","eps","admin","edli"])s[k]+=x.c[k];s.total+=x.empTotal}
   const rows=[...map.entries()];if(types.length>1)rows.push(["Combined",all]);
-  return rows.map(([type,s])=>[type,s.codes.size,s.sup.size,s.employee,s.cpf,s.eps,s.admin,s.edli,s.total])}
-const RETURN_HEAD=["Wage Type","Employee Count","Superannuated","Employee EPF","Employer EPF","EPS","Admin Charges","EDLI Charges","Total"];
+  const m=$("reportMonth").value,pen=type=>type==="Combined"?types.reduce((q,tp)=>{const x=penaltyFor(m,tp);return {q7:q.q7+x.q7,b14:q.b14+x.b14}},{q7:0,b14:0}):penaltyFor(m,type);
+  return rows.map(([type,s])=>{const p=pen(type);return [type,s.codes.size,s.sup.size,s.employee,s.cpf,s.eps,s.admin,s.edli,s.total,p.q7,p.b14,s.total+p.q7+p.b14]})}
+const RETURN_HEAD=["Wage Type","Employee Count","Superannuated","Employee EPF","Employer EPF","EPS","Admin Charges","EDLI Charges","Total","7Q Interest","14B Penal Damages","Total Payable (incl. 7Q and 14B)"];
 function sbuSummary(a){const map=new Map();for(const x of a){const s=x.e.sbu||"(Unassigned)";if(!map.has(s))map.set(s,{codes:new Set(),total:0});const v=map.get(s);v.codes.add(x.e.code);v.total+=x.empTotal}return [...map].map(([s,v])=>[s,v.codes.size,v.total])}
 /* Uses the entered challan amount; otherwise the sum of all employees in that month and type. */
-function trrnSummary(a){const map=new Map();for(const x of a){if(x.f.status!=="Filed"||!x.f.trrn)continue;const k=x.f.trrn+"|"+x.type;if(!map.has(k))map.set(k,{trrn:x.f.trrn,type:x.type,date:x.f.paymentDate,amount:x.f.challanAmount,calc:0});map.get(k).calc+=x.empTotal}return [...map.values()].map(v=>[v.trrn,v.type,v.date,v.amount!==""?n(v.amount):v.calc])}
+function trrnSummary(a){const m=$("reportMonth").value,map=new Map();for(const x of a){if(x.f.status!=="Filed"||!x.f.trrn)continue;const k=x.f.trrn+"|"+x.type;if(!map.has(k))map.set(k,{trrn:x.f.trrn,type:x.type,date:x.f.paymentDate,amount:x.f.challanAmount,calc:0});map.get(k).calc+=x.empTotal}
+  return [...map.values()].map(v=>{const p=penaltyFor(m,v.type);return [v.trrn,v.type,v.date,v.calc,p.q7,p.b14,v.amount!==""?n(v.amount):v.calc+p.q7+p.b14]})}
 function renderReports(){const a=reportData(),sb=sbuSummary(a),tr=trrnSummary(a),shown=paginate(a,"reports",renderReports);
   $("returnRows").innerHTML=a.length?returnSummary(a).map(r=>`<tr class="${r[0]==="Combined"?"total":""}"><td><b>${r[0]}</b></td><td>${r[1].toLocaleString("en-IN")}</td><td>${r[2].toLocaleString("en-IN")}</td>${r.slice(3).map(v=>`<td>${money(v)}</td>`).join("")}</tr>`).join(""):"";$("returnEmpty").hidden=a.length>0;
-  $("reportEmployees").textContent=new Set(a.map(x=>x.e.code)).size.toLocaleString("en-IN");$("reportEmployeeTotal").textContent=money(a.reduce((s,x)=>s+x.empTotal,0));$("reportSbus").textContent=sb.length;$("reportTrrnTotal").textContent=money(tr.reduce((s,x)=>s+x[3],0));
-  $("reportEmployeeRows").innerHTML=shown.map(x=>`<tr><td><b>${esc(x.e.code)}</b><br>${esc(x.e.name)}</td><td>${esc(x.e.sbu)}</td><td>${x.type}</td>${[x.c.employee,x.c.eps,x.c.cpf,x.c.admin,x.c.edli].map(v=>`<td>${money(v)}</td>`).join("")}<td><b>${money(x.empTotal)}</b></td><td>${esc(x.f.trrn)}</td><td>${x.f.status}</td><td>${x.remarks}</td></tr>`).join("");$("reportEmployeeEmpty").hidden=a.length>0;
+  $("reportEmployees").textContent=new Set(a.map(x=>x.e.code)).size.toLocaleString("en-IN");$("reportEmployeeTotal").textContent=money(a.reduce((s,x)=>s+x.empTotal,0));$("reportSbus").textContent=sb.length;$("reportTrrnTotal").textContent=money(tr.reduce((s,x)=>s+x[6],0));
+  $("reportEmployeeRows").innerHTML=shown.map(x=>`<tr><td><b>${esc(x.e.code)}</b><br>${esc(x.e.name)}</td><td>${esc(x.e.sbu)}</td><td>${x.type}</td>${[x.c.employee,x.c.eps,x.c.cpf,x.c.admin,x.c.edli].map(v=>`<td>${money(v)}</td>`).join("")}<td><b>${money(x.empTotal)}</b></td><td>${esc(x.f.trrn)}</td><td>${x.f.status}</td><td>${esc(x.allRemarks)}</td></tr>`).join("");$("reportEmployeeEmpty").hidden=a.length>0;
   $("reportSbuRows").innerHTML=sb.map(([s,c,v])=>`<tr><td>${esc(s)}</td><td>${c}</td><td><b>${money(v)}</b></td></tr>`).join("");$("reportSbuEmpty").hidden=sb.length>0;
-  $("reportTrrnRows").innerHTML=tr.map(x=>`<tr><td>${esc(x[0])}</td><td>${x[1]}</td><td>${esc(showDate(x[2]))}</td><td><b>${money(x[3])}</b></td></tr>`).join("");$("reportTrrnEmpty").hidden=tr.length>0}
+  $("reportTrrnRows").innerHTML=tr.map(x=>`<tr><td>${esc(x[0])}</td><td>${x[1]}</td><td>${esc(showDate(x[2]))}</td><td>${money(x[3])}</td><td>${money(x[4])}</td><td>${money(x[5])}</td><td><b>${money(x[6])}</b></td></tr>`).join("");$("reportTrrnEmpty").hidden=tr.length>0;renderHoldPanel()}
 $("reportMonth").onchange=$("reportType").onchange=()=>{pages.reports=1;renderReports()};
 const DETAIL_HEAD=["Wage Month","Wage Type","Employee Code","Employee Name","UAN","SBU","Date of Birth","Pension Member","Superannuation","Employee EPF","Employer EPF","EPS","Admin Charges","EDLI Charges","Employee Total Remittance","Filing Status","Filing Date","Payment Date","TRRN","Challan Amount","Remarks"];
-const detailRow=(m,x)=>[m,x.type,x.e.code,x.e.name,x.e.uan,x.e.sbu,showDate(x.e.dob),yn(x.e.pension),yn(x.e.superannuated),x.c.employee,x.c.cpf,x.c.eps,x.c.admin,x.c.edli,x.empTotal,x.f.status,x.f.filingDate,x.f.paymentDate,x.f.trrn,x.f.challanAmount,x.remarks];
-$("downloadReport").onclick=()=>{const m=$("reportMonth").value,t=$("reportType").value,kind=$("reportKind").value,a=reportData();if(!a.length){toast("No report data for selected filters");return}
+const detailRow=(m,x)=>[m,x.type,x.e.code,x.e.name,x.e.uan,x.e.sbu,showDate(x.e.dob),yn(x.e.pension),yn(x.e.superannuated),x.c.employee,x.c.cpf,x.c.eps,x.c.admin,x.c.edli,x.empTotal,x.f.status,x.f.filingDate,x.f.paymentDate,x.f.trrn,x.f.challanAmount,x.allRemarks];
+$("downloadReport").onclick=()=>{const m=$("reportMonth").value,t=$("reportType").value,kind=$("reportKind").value,a=reportData();if(kind==="hold"){downloadHoldReport();return}if(!a.length){toast("No report data for selected filters");return}
   const rows={return:()=>[["Wage Month",...RETURN_HEAD],...returnSummary(a).map(r=>[m,...r])],
     employee:()=>[DETAIL_HEAD,...a.map(x=>detailRow(m,x))],
     sbu:()=>[["Wage Month","SBU","Employee Count","Total Remittance"],...sbuSummary(a).map(r=>[m,...r])],
-    trrn:()=>[["Wage Month","TRRN","Wage Type","Payment Date","Challan Paid"],...trrnSummary(a).map(r=>[m,...r])],
+    trrn:()=>[["Wage Month","TRRN","Wage Type","Payment Date","Contributions and Charges","7Q Interest","14B Penal Damages","Challan Paid"],...trrnSummary(a).map(r=>[m,...r])],
     super:()=>[DETAIL_HEAD,...a.filter(x=>x.remarks).map(x=>detailRow(m,x))]}[kind]();
   if(rows.length===1){toast("No records for this report type");return}
   const label={return:"Return",employee:"Employee_wise",sbu:"SBU_wise",trrn:"TRRN_wise",super:"Superannuated"}[kind];downloadCSV(`${label}_Report_${t}_${m}.csv`,rows);PF.audit("report.downloaded",`Downloaded ${label} report (${t}, ${m})`,{count:rows.length-1})};
